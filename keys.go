@@ -10,13 +10,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
 )
-
-var keyRe = regexp.MustCompile(`^[A-Za-z0-9+/]{68}$`)
 
 func waitForKey() {
 	// Check if LUKS container exists
@@ -39,11 +36,14 @@ func waitForKey() {
 		if !ok {
 			log.Fatalln("Error: No metadata found in token")
 		}
-		if !keyRe.MatchString(keyData) {
-			log.Fatalln("Error: Invalid key format in token")
+		key, err := parseSearcherKey(keyData)
+		if err != nil {
+			// Disks set up before the switch to post-quantum keys hold a bare
+			// Ed25519 key. They are not supported: attach a new disk.
+			log.Fatalf("Error: Invalid key in LUKS token (%v). Only %s keys are supported; this disk must be replaced with a new one.", err, searcherKeyType)
 		}
 
-		writeKey(string(keyData))
+		writeKey(key)
 		log.Printf("Key extracted from LUKS header and written to %s", keyFile)
 		return
 	}
@@ -61,17 +61,17 @@ func waitForKey() {
 			return
 		}
 
-		body, err := io.ReadAll(r.Body)
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxKeyRequestSize))
 		if err != nil {
 			w.WriteHeader(http.StatusBadRequest)
 			fmt.Fprintf(w, "Error reading request: %v", err)
 			return
 		}
 
-		key := string(body)
-		if !keyRe.MatchString(key) {
+		key, err := parseSearcherKey(string(body))
+		if err != nil {
 			w.WriteHeader(http.StatusBadRequest)
-			fmt.Fprint(w, "Invalid key format, expected base64-encoded OpenSSH ed25519 public key")
+			fmt.Fprintf(w, "Invalid key: %v. Expected an OpenSSH public key line: %s <base64>", err, searcherKeyType)
 			return
 		}
 
@@ -109,7 +109,7 @@ func writeKey(key string) {
 
 	// Write authorized_keys with correct permissions
 	authKeysFile := filepath.Join(sshDir, "authorized_keys")
-	f, err := os.OpenFile(authKeysFile, os.O_CREATE|os.O_WRONLY, 0600)
+	f, err := os.OpenFile(authKeysFile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
 	if err != nil {
 		log.Fatalf("Error opening authorized_keys: %v", err)
 	}
@@ -122,7 +122,8 @@ func writeKey(key string) {
 			options = s
 		}
 	}
-	if _, err := f.WriteString(options + " ssh-ed25519 " + key + "\n"); err != nil {
+	// key is the canonical "<type> <base64>" line from parseSearcherKey
+	if _, err := f.WriteString(options + " " + key + "\n"); err != nil {
 		log.Fatalf("Error writing to authorized_keys: %v", err)
 	}
 
