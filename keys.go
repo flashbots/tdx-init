@@ -53,6 +53,11 @@ func waitForKey() {
 	log.Println("Waiting for key to be provided via HTTP...")
 
 	done := make(chan struct{})
+	// Only the first valid key is accepted. Without this, two requests that
+	// arrive before the server shuts down could both write a key, and the
+	// last one would win.
+	var acceptMu sync.Mutex
+	accepted := false
 
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -74,6 +79,15 @@ func waitForKey() {
 			fmt.Fprintf(w, "Invalid key: %v. Expected an OpenSSH public key line: %s <base64>", err, searcherKeyType)
 			return
 		}
+
+		acceptMu.Lock()
+		defer acceptMu.Unlock()
+		if accepted {
+			w.WriteHeader(http.StatusConflict)
+			fmt.Fprint(w, "A key has already been provided")
+			return
+		}
+		accepted = true
 
 		writeKey(key)
 		w.WriteHeader(http.StatusOK)
