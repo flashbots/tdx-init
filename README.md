@@ -19,6 +19,10 @@ tdx-init set-passphrase   # Set up or mount an encrypted disk with passphrase
 - `tdx-init wait-for-key` should be called during the init process (before anything requiring peristant storage is mounted)
 - `tdx-init set-passphrase` should be called after the SSH key has been established directly by the searcher through an authenticated channel
 
+## Searcher key
+
+The HTTP endpoint accepts only the first valid key. Later valid requests receive HTTP 409 Conflict. Request bodies are limited to 8 KiB.
+
 ## Persistent disk
 
 The first existing match of these globs is used as the persistent disk:
