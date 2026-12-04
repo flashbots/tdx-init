@@ -21,7 +21,16 @@ tdx-init set-passphrase   # Set up or mount an encrypted disk with passphrase
 
 ## Searcher key
 
+Only the hybrid OpenSSH key type `ssh-mldsa44-ed25519` (ML-DSA-44 + Ed25519, OpenSSH 10.6+) is accepted. Generate a key pair, then upload the public key on first boot (replace `<vm>` with the VM address).
+
+```sh
+ssh-keygen -t mldsa44-ed25519 -f ~/.ssh/id_mldsa44_ed25519
+curl -X POST --data-binary @"$HOME/.ssh/id_mldsa44_ed25519.pub" 'http://<vm>:8080/'
+```
+
 The HTTP endpoint accepts only the first valid key and then stops listening. A valid request that arrives while it shuts down receives HTTP 409 Conflict. Later requests cannot connect. Request bodies are limited to 8 KiB.
+
+The upload discards the optional comment. The canonical line (`ssh-mldsa44-ed25519 <base64>`) is written to `/etc/searcher_key` and stored in the LUKS2 token during disk setup. In `/home/searcher/.ssh/authorized_keys`, the line is prefixed with the options from `/etc/tdx-init/key-options` (default `restrict`). Later boots refuse disks set up with an older key type. Replace them with new disks.
 
 ## Persistent disk
 
