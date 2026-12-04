@@ -16,6 +16,8 @@ import (
 	"time"
 )
 
+const maxKeyBodySize = 8 * 1024
+
 var keyRe = regexp.MustCompile(`^[A-Za-z0-9+/]{68}$`)
 
 func waitForKey() {
@@ -54,14 +56,29 @@ func waitForKey() {
 
 	done := make(chan struct{})
 
-	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+	srv := &http.Server{Addr: ":" + httpPort, Handler: keyHandler(writeKey, done)}
+	go srv.ListenAndServe()
+
+	<-done
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	srv.Shutdown(ctx)
+
+	log.Printf("Key received via HTTP and written to disk!")
+}
+
+func keyHandler(write func(string), done chan<- struct{}) http.HandlerFunc {
+	var mu sync.Mutex
+	var accepted bool
+	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			fmt.Fprint(w, "Only POST method is allowed")
 			return
 		}
 
-		body, err := io.ReadAll(r.Body)
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxKeyBodySize))
 		if err != nil {
 			w.WriteHeader(http.StatusBadRequest)
 			fmt.Fprintf(w, "Error reading request: %v", err)
@@ -75,31 +92,22 @@ func waitForKey() {
 			return
 		}
 
-		writeKey(key)
+		mu.Lock()
+		defer mu.Unlock()
+		if accepted {
+			http.Error(w, "Key already received", http.StatusConflict)
+			return
+		}
+		accepted = true
+		write(key)
 		w.WriteHeader(http.StatusOK)
 		fmt.Fprint(w, "Key received and stored successfully")
 
 		close(done)
-	})
-
-	srv := &http.Server{Addr: ":" + httpPort}
-	go srv.ListenAndServe()
-
-	<-done
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	srv.Shutdown(ctx)
-
-	log.Printf("Key received via HTTP and written to disk!")
+	}
 }
 
-var keyMu sync.Mutex
-
 func writeKey(key string) {
-	keyMu.Lock()
-	defer keyMu.Unlock()
-
 	os.MkdirAll(sshDir, 0700)
 
 	// Set ownership of .ssh directory
