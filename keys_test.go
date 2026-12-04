@@ -15,7 +15,7 @@ func postKey(handler http.Handler, body string) *httptest.ResponseRecorder {
 }
 
 func TestKeyHandler(t *testing.T) {
-	key := strings.Repeat("A", 68)
+	key := "ssh-mldsa44-ed25519 " + testPQKey
 	var writes []string
 	handler := keyHandler(func(k string) { writes = append(writes, k) }, make(chan struct{}))
 	for _, tc := range []struct {
@@ -23,9 +23,9 @@ func TestKeyHandler(t *testing.T) {
 		status int
 		count  int
 	}{
-		{strings.Repeat("A", maxKeyBodySize+1), 400, 0},
+		{key + " " + strings.Repeat("a", maxKeyBodySize-len(key)), 400, 0},
 		{"invalid", 400, 0},
-		{key, 200, 1},
+		{key + " searcher@test", 200, 1},
 		{key, 409, 1},
 	} {
 		w := postKey(handler, tc.body)
@@ -47,7 +47,7 @@ func TestConcurrentKeyUploads(t *testing.T) {
 	for i := 0; i < requests; i++ {
 		go func() {
 			<-start
-			status <- postKey(handler, strings.Repeat("A", 68)).Code
+			status <- postKey(handler, "ssh-mldsa44-ed25519 "+testPQKey).Code
 		}()
 	}
 	close(start)
