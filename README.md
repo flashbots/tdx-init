@@ -21,7 +21,7 @@ tdx-init set-passphrase   # Set up or mount an encrypted disk with passphrase
 
 ## Searcher key
 
-The HTTP endpoint accepts only the first valid key. Later valid requests receive HTTP 409 Conflict. Request bodies are limited to 8 KiB.
+The HTTP endpoint accepts only the first valid key and then stops listening. A valid request that arrives while it shuts down receives HTTP 409 Conflict. Later requests cannot connect. Request bodies are limited to 8 KiB.
 
 ## Persistent disk
 
