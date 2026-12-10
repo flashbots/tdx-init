@@ -61,7 +61,7 @@ func waitForKey() {
 		}
 		key, err := parseSearcherKey(keyData)
 		if err != nil {
-			log.Fatalf("Disk was set up with an unsupported key type and must be replaced with a new disk: %v", err)
+			log.Fatalf("Failed to parse the key in the LUKS header: %v. Most likely the disk was set up with an unsupported key type and must be replaced with a new disk", err)
 		}
 
 		writeKey(key)
