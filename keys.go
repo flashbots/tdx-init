@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -18,7 +19,24 @@ import (
 
 const maxKeyBodySize = 8 * 1024
 
-var keyRe = regexp.MustCompile(`^[A-Za-z0-9+/]{68}$`)
+// The SSH strings for the type and the 1344-byte key have a fixed 27-byte header (36 base64 characters).
+// The key (1312-byte ML-DSA-44 || 32-byte Ed25519) fills whole base64 groups, so exactly 1792
+// unpadded characters enforce both string lengths and canonical encoding with no trailing data.
+var keyRe = regexp.MustCompile(`^ssh-mldsa44-ed25519 AAAAE3NzaC1tbGRzYTQ0LWVkMjU1MTkAAAVA[A-Za-z0-9+/]{896}[A-Za-z0-9+/]{896}$`)
+
+func parseSearcherKey(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if !strings.ContainsAny(s, "\r\n") {
+		fields := strings.Fields(s)
+		if len(fields) >= 2 {
+			key := fields[0] + " " + fields[1]
+			if keyRe.MatchString(key) {
+				return key, nil
+			}
+		}
+	}
+	return "", errors.New("expected ssh-mldsa44-ed25519 <base64> [comment]")
+}
 
 func waitForKey() {
 	// Check if LUKS container exists
@@ -41,11 +59,12 @@ func waitForKey() {
 		if !ok {
 			log.Fatalln("Error: No metadata found in token")
 		}
-		if !keyRe.MatchString(keyData) {
-			log.Fatalln("Error: Invalid key format in token")
+		key, err := parseSearcherKey(keyData)
+		if err != nil {
+			log.Fatalf("Failed to parse the key in the LUKS header: %v. Most likely the disk was set up with an unsupported key type and must be replaced with a new disk", err)
 		}
 
-		writeKey(string(keyData))
+		writeKey(key)
 		log.Printf("Key extracted from LUKS header and written to %s", keyFile)
 		return
 	}
@@ -85,10 +104,10 @@ func keyHandler(write func(string), done chan<- struct{}) http.HandlerFunc {
 			return
 		}
 
-		key := string(body)
-		if !keyRe.MatchString(key) {
+		key, err := parseSearcherKey(string(body))
+		if err != nil {
 			w.WriteHeader(http.StatusBadRequest)
-			fmt.Fprint(w, "Invalid key format, expected base64-encoded OpenSSH ed25519 public key")
+			fmt.Fprint(w, err)
 			return
 		}
 
@@ -117,7 +136,7 @@ func writeKey(key string) {
 
 	// Write authorized_keys with correct permissions
 	authKeysFile := filepath.Join(sshDir, "authorized_keys")
-	f, err := os.OpenFile(authKeysFile, os.O_CREATE|os.O_WRONLY, 0600)
+	f, err := os.OpenFile(authKeysFile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
 	if err != nil {
 		log.Fatalf("Error opening authorized_keys: %v", err)
 	}
@@ -130,7 +149,7 @@ func writeKey(key string) {
 			options = s
 		}
 	}
-	if _, err := f.WriteString(options + " ssh-ed25519 " + key + "\n"); err != nil {
+	if _, err := f.WriteString(options + " " + key + "\n"); err != nil {
 		log.Fatalf("Error writing to authorized_keys: %v", err)
 	}
 
